@@ -1,0 +1,33 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html { -webkit-text-size-adjust: 100%; }
+  body { @apply bg-surface text-slate-800 antialiased; }
+  h1, h2, h3 { @apply text-navy-700; }
+  :focus-visible { @apply outline-none ring-2 ring-leaf-500 ring-offset-2; }
+  a { @apply text-navy-500; }
+}
+
+@layer components {
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-50 active:scale-[.98] min-h-[44px] no-underline; }
+  .btn-primary { @apply btn bg-navy-500 text-white hover:bg-navy-600 shadow-sm; }
+  .btn-accent { @apply btn bg-leaf-500 text-white hover:bg-leaf-600 shadow-sm; }
+  .btn-ghost { @apply btn bg-white text-navy-600 border border-slate-200 hover:border-navy-300 hover:bg-navy-50; }
+  .btn-danger { @apply btn bg-white text-danger border border-red-200 hover:bg-danger-50; }
+  .btn-sm { @apply min-h-[36px] px-3 py-1.5 text-xs; }
+  .card { @apply rounded-2xl bg-white shadow-card border border-slate-100; }
+  .input { @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:border-navy-400 focus:ring-2 focus:ring-navy-100 focus:outline-none min-h-[44px]; }
+  .label { @apply mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500; }
+  .table { @apply w-full text-sm; }
+  .table th { @apply bg-slate-50 px-3 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 border-b border-slate-200; }
+  .table td { @apply px-3 py-3 border-b border-slate-100 align-top; }
+  .table tr:hover td { @apply bg-slate-50/60; }
+  .chip { @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold; }
+  .prose-lesson h2 { @apply mt-6 mb-2 text-xl font-bold; }
+  .prose-lesson h3 { @apply mt-4 mb-2 text-lg font-semibold; }
+  .prose-lesson p { @apply my-3 leading-relaxed; }
+  .prose-lesson ul { @apply my-3 list-disc pl-6 space-y-1; }
+  .prose-lesson strong { @apply text-navy-700; }
+}

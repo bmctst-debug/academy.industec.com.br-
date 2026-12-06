@@ -1,0 +1,605 @@
+// INDUSTEC + SEGURA ACADEMY — Modelo de dados
+// Documentação: docs/MODELO-DE-DADOS.md
+// Regra de ouro multiempresa: toda entidade de negócio carrega organizationId
+// (direta ou via relação obrigatória) e TODA consulta da aplicação é filtrada por ele.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url       = env("DATABASE_URL")
+  // Conexão direta (sem pooler) usada por migrations. Localmente, igual a DATABASE_URL.
+  directUrl = env("DIRECT_URL")
+}
+
+// ───────────────────────── Enums ─────────────────────────
+
+enum Role {
+  SSMA_ADMIN  // Administrador de SSMA
+  MANAGER     // Gestor de contrato/projeto
+  INSTRUCTOR  // Instrutor
+  EMPLOYEE    // Colaborador
+  AUDITOR     // Auditor (somente leitura)
+}
+
+enum CourseClassification {
+  INFORMATIVO
+  CONSCIENTIZACAO
+  CAPACITACAO_INTERNA
+  REGULAMENTAR
+  TEORICO
+  PRATICO
+  RECICLAGEM
+  ESPECIFICO_CLIENTE
+}
+
+enum Modality {
+  EAD
+  PRESENCIAL
+  SEMIPRESENCIAL
+}
+
+enum CourseStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum LessonType {
+  VIDEO
+  PDF
+  TEXT
+}
+
+enum QuestionType {
+  MULTIPLE_CHOICE
+  TRUE_FALSE
+  SITUATIONAL
+}
+
+enum EnrollmentStatus {
+  ASSIGNED           // atribuído, não iniciado
+  IN_PROGRESS
+  AWAITING_PRACTICAL // teoria concluída, aguardando registro de prática
+  COMPLETED
+  FAILED             // esgotou tentativas
+  CANCELLED
+}
+
+enum CertificateStatus {
+  VALID
+  CANCELLED
+  REPLACED
+}
+
+enum SignatureStatus {
+  PENDING
+  SIGNED
+  DECLINED
+}
+
+enum PracticalResult {
+  APTO
+  INAPTO
+}
+
+// ─────────────────── Organização e estrutura ───────────────────
+
+model Organization {
+  id        String   @id @default(cuid())
+  name      String
+  cnpj      String?  @unique
+  slug      String   @unique
+  isDemo    Boolean  @default(false) // dados demonstrativos — exibido na interface
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  units        Unit[]
+  contracts    Contract[]
+  departments  Department[]
+  jobFunctions JobFunction[]
+  members      Member[]
+  courses      Course[]
+  assets       Asset[]
+  requirements TrainingRequirement[]
+  certificates Certificate[]
+  auditLogs    AuditLog[]
+  notifications Notification[]
+}
+
+model Unit {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  city           String?
+  members        Member[]
+
+  @@unique([organizationId, name])
+}
+
+model Contract {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  code           String
+  name           String
+  client         String?
+  startsAt       DateTime?
+  endsAt         DateTime?
+  active         Boolean      @default(true)
+  projects       Project[]
+  members        Member[]
+  requirements   TrainingRequirement[]
+
+  @@unique([organizationId, code])
+}
+
+model Project {
+  id         String   @id @default(cuid())
+  contractId String
+  contract   Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  name       String
+  members    Member[]
+
+  @@unique([contractId, name])
+}
+
+model Department {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  members        Member[]
+
+  @@unique([organizationId, name])
+}
+
+model JobFunction {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  cbo            String?
+  ghe            String?      // Grupo Homogêneo de Exposição
+  risks          String?      // riscos ocupacionais (texto livre, vindo do PGR)
+  activities     String?
+  members        Member[]
+  requirements   TrainingRequirement[]
+
+  @@unique([organizationId, name])
+}
+
+// ─────────────────── Identidade e acesso ───────────────────
+
+model User {
+  id                String    @id @default(cuid())
+  email             String    @unique
+  name              String
+  passwordHash      String
+  isSuperAdmin      Boolean   @default(false)
+  active            Boolean   @default(true)
+  mustChangePassword Boolean  @default(false)
+  failedLogins      Int       @default(0)
+  lockedUntil       DateTime?
+  lastLoginAt       DateTime?
+  privacyAcceptedAt DateTime? // aceite da política de privacidade
+  anonymizedAt      DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  memberships   Member[]
+  sessions      Session[]
+  resetTokens   PasswordResetToken[]
+  notifications Notification[]
+  auditLogs     AuditLog[]
+}
+
+/// Vínculo do usuário com uma organização (= "Employee"). Um usuário pode ter
+/// vínculos em várias organizações, com um perfil (Role) em cada uma.
+model Member {
+  id             String       @id @default(cuid())
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  role           Role         @default(EMPLOYEE)
+  registration   String?      // matrícula
+  cpfEncrypted   String?      // AES-256-GCM — nunca exibido publicamente
+  cpfLast4       String?      // usado para identificação mascarada (***.***.*12-34)
+  jobFunctionId  String?
+  jobFunction    JobFunction? @relation(fields: [jobFunctionId], references: [id], onDelete: SetNull)
+  departmentId   String?
+  department     Department?  @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  unitId         String?
+  unit           Unit?        @relation(fields: [unitId], references: [id], onDelete: SetNull)
+  contractId     String?      // para MANAGER: escopo de visibilidade; para demais: lotação
+  contract       Contract?    @relation(fields: [contractId], references: [id], onDelete: SetNull)
+  projectId      String?
+  project        Project?     @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  active         Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+
+  enrollments       Enrollment[]       @relation("EnrollmentMember")
+  assignedEnrollments Enrollment[]     @relation("EnrollmentAssigner")
+  practicalRecords  PracticalRecord[]  @relation("PracticalInstructor")
+
+  @@unique([userId, organizationId])
+  @@index([organizationId, role])
+  @@index([organizationId, contractId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  tokenHash    String   @unique // SHA-256 do token do cookie; o token em claro nunca é salvo
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  activeOrgId  String?
+  ip           String?
+  userAgent    String?
+  createdAt    DateTime @default(now())
+  lastSeenAt   DateTime @default(now())
+  expiresAt    DateTime
+
+  @@index([userId])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+}
+
+// ─────────────────── Conteúdo ───────────────────
+
+model Asset {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  storageKey     String       @unique
+  mimeType       String
+  sizeBytes      Int
+  originalName   String
+  sha256         String
+  uploadedById   String?
+  createdAt      DateTime     @default(now())
+  lessons        Lesson[]     @relation("LessonAsset")
+  captions       Lesson[]     @relation("LessonCaptions")
+}
+
+model Course {
+  id             String               @id @default(cuid())
+  organizationId String
+  organization   Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  code           String
+  title          String
+  category       String
+  classification CourseClassification
+  status         CourseStatus         @default(DRAFT)
+  selfEnroll     Boolean              @default(false) // colaborador pode se inscrever sozinho
+  coverColor     String?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+  versions       CourseVersion[]
+  requirements   TrainingRequirement[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, status])
+}
+
+/// Cada alteração publicada gera uma nova versão. Matrículas e certificados
+/// apontam para a versão realizada — o histórico nunca é sobrescrito.
+model CourseVersion {
+  id                   String       @id @default(cuid())
+  courseId             String
+  course               Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  version              Int
+  status               CourseStatus @default(DRAFT)
+  objective            String?
+  targetAudience       String?
+  prerequisites        String?
+  workloadHours        Decimal?     @db.Decimal(6, 2) // definido e validado pelo responsável — não presumido
+  syllabus             String?      // conteúdo programático
+  normativeReferences  String?
+  modality             Modality     @default(EAD)
+  instructorName       String?
+  technicalResponsible String?      // responsável técnico (nome + registro profissional)
+  validityMonths       Int?         // null = sem validade
+  passingScore         Int          @default(70) // %
+  maxAttempts          Int          @default(3)
+  timeLimitMinutes     Int?
+  questionsPerAttempt  Int?         // null = todas
+  shuffleQuestions     Boolean      @default(true)
+  shuffleOptions       Boolean      @default(true)
+  requiresAssessment   Boolean      @default(true)
+  requiresPractical    Boolean      @default(false)
+  practicalRequirements String?
+  approvalCriteria     String?
+  changeNotes          String?
+  publishedAt          DateTime?
+  reviewedAt           DateTime?
+  createdAt            DateTime     @default(now())
+  createdById          String?
+
+  modules     Module[]
+  questions   Question[]
+  enrollments Enrollment[]
+
+  @@unique([courseId, version])
+}
+
+model Module {
+  id        String        @id @default(cuid())
+  versionId String
+  version   CourseVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  title     String
+  order     Int
+  lessons   Lesson[]
+
+  @@index([versionId, order])
+}
+
+model Lesson {
+  id              String     @id @default(cuid())
+  moduleId        String
+  module          Module     @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  title           String
+  type            LessonType
+  order           Int
+  body            String?    // texto (markdown simples) para TEXT ou material complementar
+  assetId         String?
+  asset           Asset?     @relation("LessonAsset", fields: [assetId], references: [id], onDelete: SetNull)
+  captionsAssetId String?
+  captionsAsset   Asset?     @relation("LessonCaptions", fields: [captionsAssetId], references: [id], onDelete: SetNull)
+  durationSeconds Int?       // duração do vídeo
+  minSeconds      Int        @default(30) // tempo mínimo de estudo para PDF/TEXT
+  progress        LessonProgress[]
+
+  @@index([moduleId, order])
+}
+
+model Question {
+  id          String        @id @default(cuid())
+  versionId   String
+  version     CourseVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  type        QuestionType
+  statement   String
+  scenario    String?       // contexto de questão situacional
+  explanation String?       // feedback de aprendizagem
+  order       Int
+  active      Boolean       @default(true)
+  options     Option[]
+  answers     AttemptAnswer[]
+}
+
+model Option {
+  id         String   @id @default(cuid())
+  questionId String
+  question   Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  text       String
+  isCorrect  Boolean  @default(false)
+  order      Int
+  answers    AttemptAnswer[]
+}
+
+// ─────────────────── Aprendizagem ───────────────────
+
+model Enrollment {
+  id           String           @id @default(cuid())
+  memberId     String
+  member       Member           @relation("EnrollmentMember", fields: [memberId], references: [id], onDelete: Cascade)
+  versionId    String
+  version      CourseVersion    @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  status       EnrollmentStatus @default(ASSIGNED)
+  assignedById String?
+  assignedBy   Member?          @relation("EnrollmentAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
+  dueDate      DateTime?
+  extraAttempts Int             @default(0) // tentativas adicionais liberadas pelo instrutor/admin
+  startedAt    DateTime?
+  theoryCompletedAt DateTime?
+  completedAt  DateTime?
+  createdAt    DateTime         @default(now())
+
+  progress     LessonProgress[]
+  attempts     AssessmentAttempt[]
+  practical    PracticalRecord[]
+  certificates Certificate[]
+
+  @@index([memberId, status])
+  @@index([versionId])
+}
+
+model LessonProgress {
+  id            String     @id @default(cuid())
+  enrollmentId  String
+  enrollment    Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  lessonId      String
+  lesson        Lesson     @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  secondsSpent  Int        @default(0)  // tempo efetivo (limitado pelo relógio do servidor)
+  lastPosition  Int        @default(0)  // retomada do vídeo
+  maxPosition   Int        @default(0)  // ponto máximo assistido
+  startedAt     DateTime   @default(now())
+  lastBeatAt    DateTime   @default(now())
+  completedAt   DateTime?
+
+  @@unique([enrollmentId, lessonId])
+}
+
+model AssessmentAttempt {
+  id           String     @id @default(cuid())
+  enrollmentId String
+  enrollment   Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  number       Int
+  /// Prova sorteada: [{questionId, optionIds:[...]}] na ordem apresentada
+  layout       Json
+  startedAt    DateTime   @default(now())
+  deadline     DateTime?
+  submittedAt  DateTime?
+  scorePercent Decimal?   @db.Decimal(5, 2)
+  passed       Boolean?
+  answers      AttemptAnswer[]
+
+  @@unique([enrollmentId, number])
+}
+
+model AttemptAnswer {
+  id         String            @id @default(cuid())
+  attemptId  String
+  attempt    AssessmentAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  questionId String
+  question   Question          @relation(fields: [questionId], references: [id], onDelete: Restrict)
+  optionId   String?
+  option     Option?           @relation(fields: [optionId], references: [id], onDelete: Restrict)
+  correct    Boolean
+
+  @@unique([attemptId, questionId])
+}
+
+model PracticalRecord {
+  id           String          @id @default(cuid())
+  enrollmentId String
+  enrollment   Enrollment      @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  instructorId String
+  instructor   Member          @relation("PracticalInstructor", fields: [instructorId], references: [id], onDelete: Restrict)
+  performedAt  DateTime
+  location     String?
+  result       PracticalResult
+  notes        String?
+  createdAt    DateTime        @default(now())
+}
+
+// ─────────────────── Certificação ───────────────────
+
+model Certificate {
+  id              String            @id @default(cuid())
+  code            String            @unique // identificador público (QR Code)
+  organizationId  String
+  organization    Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  enrollmentId    String
+  enrollment      Enrollment        @relation(fields: [enrollmentId], references: [id], onDelete: Restrict)
+  // Snapshot imutável do que foi certificado
+  holderName      String
+  holderDocMasked String?
+  courseCode      String
+  courseTitle     String
+  courseVersion   Int
+  workloadHours   Decimal?          @db.Decimal(6, 2)
+  syllabus        String?
+  modality        Modality
+  instructorName  String?
+  technicalResponsible String?
+  startedAt       DateTime?
+  completedAt     DateTime
+  issuedAt        DateTime          @default(now())
+  validUntil      DateTime?
+  scorePercent    Decimal?          @db.Decimal(5, 2)
+  pdfStorageKey   String
+  pdfSha256       String
+  status          CertificateStatus @default(VALID)
+  statusReason    String?
+  replacesId      String?           @unique
+  replaces        Certificate?      @relation("Replacement", fields: [replacesId], references: [id])
+  replacedBy      Certificate?      @relation("Replacement")
+  events          CertificateEvent[]
+  signatures      Signature[]
+
+  @@index([organizationId, status])
+  @@index([validUntil])
+}
+
+model CertificateEvent {
+  id            String      @id @default(cuid())
+  certificateId String
+  certificate   Certificate @relation(fields: [certificateId], references: [id], onDelete: Cascade)
+  type          String      // ISSUED | REISSUED | CANCELLED | REPLACED | DOWNLOADED | SIGNED
+  actorUserId   String?
+  reason        String?
+  createdAt     DateTime    @default(now())
+}
+
+/// Registro de assinatura. provider = "INTERNAL_ACCEPT" (aceite eletrônico simples
+/// com evidências) ou um provedor externo (Clicksign, ZapSign, DocuSign...) — ver
+/// src/lib/signature. NÃO representa assinatura digital ICP-Brasil.
+model Signature {
+  id            String          @id @default(cuid())
+  certificateId String
+  certificate   Certificate     @relation(fields: [certificateId], references: [id], onDelete: Cascade)
+  signerRole    String          // PARTICIPANTE | INSTRUTOR | RESPONSAVEL
+  signerUserId  String?
+  signerName    String
+  provider      String          @default("INTERNAL_ACCEPT")
+  externalId    String?
+  status        SignatureStatus @default(PENDING)
+  signedAt      DateTime?
+  documentSha256 String
+  evidence      Json?           // ip, user-agent, sessão, método de autenticação
+  createdAt     DateTime        @default(now())
+
+  @@unique([certificateId, signerRole])
+}
+
+// ─────────────────── Matriz de capacitação ───────────────────
+
+model TrainingRequirement {
+  id               String       @id @default(cuid())
+  organizationId   String
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  jobFunctionId    String
+  jobFunction      JobFunction  @relation(fields: [jobFunctionId], references: [id], onDelete: Cascade)
+  courseId         String
+  course           Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  contractId       String?      // null = vale para toda a organização
+  contract         Contract?    @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  mandatory        Boolean      @default(true)
+  periodicityMonths Int?        // definido pelo responsável — não presumido pelo sistema
+  basis            String?      // fundamento: NR, cláusula contratual, PGR, requisito do cliente
+  validatedBy      String?      // quem validou o requisito (nome/registro)
+  createdAt        DateTime     @default(now())
+
+  @@unique([jobFunctionId, courseId, contractId])
+  @@index([organizationId])
+}
+
+// ─────────────────── Notificações e auditoria ───────────────────
+
+model Notification {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type           String
+  title          String
+  body           String?
+  link           String?
+  dedupeKey      String?      @unique // evita alertas repetidos (ex.: vencimento)
+  readAt         DateTime?
+  createdAt      DateTime     @default(now())
+
+  @@index([userId, readAt])
+}
+
+/// Trilha de auditoria — somente inserção (a aplicação não expõe update/delete).
+model AuditLog {
+  id             String        @id @default(cuid())
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  actorUserId    String?
+  actor          User?         @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+  action         String
+  entity         String
+  entityId       String?
+  data           Json?
+  ip             String?
+  createdAt      DateTime      @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([entity, entityId])
+}
